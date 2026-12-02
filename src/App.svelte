@@ -35,7 +35,7 @@
   let forwarders = $state<ApiForwarder[]>([]);
   let isForwarderModalOpen = $state(false);
 
-  let appVersion = $state('0.4.1');
+  let appVersion = $state('0.4.2');
   let isAboutModalOpen = $state(false);
 
   let serverStatus = $state<ServerStatus>({

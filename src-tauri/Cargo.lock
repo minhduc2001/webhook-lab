@@ -4907,7 +4907,7 @@ dependencies = [
 
 [[package]]
 name = "webhook-lab"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aes",
  "aes-gcm",
