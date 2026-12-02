@@ -349,6 +349,10 @@
                 </tbody>
               </table>
             {/if}
+            {#if request.script_log}
+              <div class="section-label">Log Response Script</div>
+              <pre class="script-log" class:has-error={request.script_log.includes('[error]')}>{request.script_log}</pre>
+            {/if}
             <div class="section-label">Body phản hồi</div>
             {#key request.id}
               <BodyViewer
@@ -431,6 +435,26 @@
 
   .received-ago {
     color: var(--text-dim);
+  }
+
+  .script-log {
+    margin: 0;
+    padding: 8px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 200px;
+    overflow: auto;
+  }
+
+  .script-log.has-error {
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
   }
 
   .section-label {

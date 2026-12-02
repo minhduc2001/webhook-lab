@@ -59,6 +59,10 @@ pub struct Endpoint {
     #[serde(default = "default_true")]
     pub is_active: bool,
     #[serde(default)]
+    pub response_script: Option<String>,
+    #[serde(default)]
+    pub script_enabled: bool,
+    #[serde(default)]
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_count: Option<u64>,
@@ -97,6 +101,10 @@ pub struct EndpointInput {
     pub forward_response: Option<bool>,
     #[serde(default)]
     pub is_active: Option<bool>,
+    #[serde(default)]
+    pub response_script: Option<String>,
+    #[serde(default)]
+    pub script_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +129,8 @@ pub struct WebhookRequest {
     pub response_headers: HashMap<String, String>,
     #[serde(default)]
     pub response_body: Option<String>,
+    #[serde(default)]
+    pub script_log: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

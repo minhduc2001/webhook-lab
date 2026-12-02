@@ -174,6 +174,7 @@ function normalize(raw: any): WebhookRequest | null {
     is_simulated_error: !!raw.is_simulated_error,
     response_headers: raw.response_headers && typeof raw.response_headers === 'object' ? raw.response_headers : {},
     response_body: typeof raw.response_body === 'string' ? raw.response_body : null,
+    script_log: typeof raw.script_log === 'string' ? raw.script_log : null,
   };
 }
 

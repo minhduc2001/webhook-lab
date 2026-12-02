@@ -16,6 +16,8 @@ export interface Endpoint {
   auto_forward_url?: string | null;
   forward_response?: boolean | null;
   is_active: boolean;
+  response_script?: string | null;
+  script_enabled?: boolean;
   created_at: string;
   request_count?: number;
 }
@@ -38,6 +40,29 @@ export interface WebhookRequest {
   is_simulated_error?: boolean;
   response_headers?: Record<string, string>;
   response_body?: string | null;
+  script_log?: string | null;
+}
+
+export interface ScriptRequest {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  headers: Record<string, string>;
+  body: string;
+  ip: string;
+}
+
+export interface ScriptResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface ScriptOutcome {
+  response: ScriptResponse;
+  logs: string[];
+  error?: string | null;
+  duration_ms: number;
 }
 
 export type ConditionType = 'header' | 'path' | 'query' | 'json_body' | 'method';

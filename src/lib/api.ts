@@ -7,6 +7,9 @@ import type {
   ServerStatus,
   ReplayRequestPayload,
   ReplayResponse,
+  ScriptRequest,
+  ScriptResponse,
+  ScriptOutcome,
 } from '../types';
 import { initialEndpoints, initialRequests, initialRules } from './mockData';
 
@@ -144,6 +147,8 @@ export const api = {
       error_rate_percent: endpoint.error_rate_percent ?? 0,
       error_status: endpoint.error_status ?? 500,
       error_body: endpoint.error_body || null,
+      response_script: endpoint.response_script ?? null,
+      script_enabled: endpoint.script_enabled ?? false,
       is_active: true,
       created_at: new Date().toISOString(),
       request_count: 0,
@@ -222,6 +227,22 @@ export const api = {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return fileName;
+  },
+
+  async testResponseScript(
+    script: string,
+    request: ScriptRequest,
+    response: ScriptResponse,
+  ): Promise<ScriptOutcome> {
+    if (tauriInvoke) {
+      return await tauriInvoke('test_response_script', { script, request, response });
+    }
+    return {
+      response,
+      logs: [],
+      error: 'Chạy thử script chỉ khả dụng trong ứng dụng desktop (Tauri).',
+      duration_ms: 0,
+    };
   },
 
   async getRules(endpointId: string): Promise<ResponseRule[]> {

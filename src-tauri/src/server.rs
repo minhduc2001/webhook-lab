@@ -1,5 +1,6 @@
 use crate::db;
 use crate::models::{ResponseRule, WebhookRequest};
+use crate::script::{self, ScriptRequest, ScriptResponse};
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, OriginalUri, State},
@@ -257,6 +258,7 @@ async fn handle_webhook(
                 is_simulated_error: false,
                 response_headers: redirect_headers,
                 response_body: Some(redirect_body.clone()),
+                script_log: None,
             };
 
             {
@@ -330,13 +332,6 @@ async fn handle_webhook(
         )
     };
 
-    // Apply delay if any
-    if delay_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-    }
-
-    let elapsed = start_time.elapsed().as_millis() as u64;
-
     // Headers phản hồi thực tế (lưu lại để xem trong tab Phản Hồi)
     let mut final_headers = resp_headers;
     if is_simulated_error {
@@ -345,6 +340,48 @@ async fn handle_webhook(
     if !final_headers.keys().any(|k| k.eq_ignore_ascii_case("content-type")) {
         final_headers.insert("Content-Type".to_string(), endpoint.default_content_type.clone());
     }
+
+    // Response Script: cho phép JS đọc request và tự quyết định phản hồi
+    // (bỏ qua khi Chaos đang giả lập lỗi để giữ nguyên ý nghĩa mô phỏng)
+    let mut status_code = status_code;
+    let mut resp_body = resp_body;
+    let mut script_log = None;
+    if endpoint.script_enabled && !is_simulated_error {
+        if let Some(code) = endpoint.response_script.clone().filter(|c| !c.trim().is_empty()) {
+            let outcome = script::run_script_async(
+                code,
+                ScriptRequest {
+                    method: method.as_str().to_string(),
+                    path: path.clone(),
+                    query: query_params.clone(),
+                    headers: req_headers.clone(),
+                    body: body_str.clone(),
+                    ip: ip_address.clone(),
+                },
+                ScriptResponse {
+                    status: status_code,
+                    headers: final_headers.clone(),
+                    body: resp_body.clone(),
+                },
+                serde_json::json!({
+                    "endpoint": { "id": endpoint.id, "name": endpoint.name, "slug": endpoint.slug },
+                    "rule": matched_rule.as_ref().map(|r| r.name.clone()),
+                }),
+            )
+            .await;
+            script_log = outcome.log_text();
+            status_code = outcome.response.status;
+            final_headers = outcome.response.headers;
+            resp_body = outcome.response.body;
+        }
+    }
+
+    // Apply delay if any
+    if delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
+
+    let elapsed = start_time.elapsed().as_millis() as u64;
 
     // Save request to database
     let request_id = format!("req-{}", uuid::Uuid::new_v4().simple());
@@ -366,6 +403,7 @@ async fn handle_webhook(
         is_simulated_error,
         response_headers: final_headers.clone(),
         response_body: Some(resp_body.clone()),
+        script_log,
     };
 
     {
@@ -379,7 +417,13 @@ async fn handle_webhook(
     // Build HTTP Response
     let mut builder = Response::builder().status(status_code);
     for (k, v) in &final_headers {
-        builder = builder.header(k, v);
+        // Bỏ qua header không hợp lệ (vd do script đặt sai) thay vì làm hỏng cả response
+        if let (Ok(name), Ok(value)) = (
+            axum::http::HeaderName::try_from(k.as_str()),
+            axum::http::HeaderValue::try_from(v.as_str()),
+        ) {
+            builder = builder.header(name, value);
+        }
     }
 
     builder.body(resp_body).unwrap_or_else(|_| {

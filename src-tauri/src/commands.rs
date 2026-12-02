@@ -4,6 +4,7 @@ use crate::models::{
     ServerStatus, TunnelStatus, WebhookRequest,
 };
 use crate::replay::execute_replay;
+use crate::script::{self, ScriptOutcome, ScriptRequest, ScriptResponse};
 use crate::tunnel::{ApiForwarderManager, TunnelManager};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -61,6 +62,8 @@ pub async fn create_endpoint(
         auto_forward_url: endpoint.auto_forward_url,
         forward_response: endpoint.forward_response,
         is_active: endpoint.is_active.unwrap_or(true),
+        response_script: endpoint.response_script,
+        script_enabled: endpoint.script_enabled,
         created_at: chrono::Utc::now().to_rfc3339(),
         request_count: Some(0),
     };
@@ -103,6 +106,8 @@ pub async fn update_endpoint(
         auto_forward_url: endpoint.auto_forward_url,
         forward_response: endpoint.forward_response,
         is_active: endpoint.is_active.unwrap_or(true),
+        response_script: endpoint.response_script,
+        script_enabled: endpoint.script_enabled,
         created_at: chrono::Utc::now().to_rfc3339(),
         request_count: None,
     };
@@ -353,6 +358,37 @@ pub async fn send_test_webhook(
         }
     };
 
+    // Nếu endpoint bật Response Script thì chạy script để ra phản hồi thực tế
+    let mut response_status = default_status;
+    let mut response_body = ep.default_body.clone();
+    let mut script_log = None;
+    if ep.script_enabled {
+        if let Some(code) = ep.response_script.clone().filter(|c| !c.trim().is_empty()) {
+            let outcome = script::run_script_async(
+                code,
+                ScriptRequest {
+                    method: "POST".to_string(),
+                    path: format!("/wh/{}", slug),
+                    query: HashMap::new(),
+                    headers: headers.clone(),
+                    body: body.clone(),
+                    ip: "127.0.0.1".to_string(),
+                },
+                ScriptResponse {
+                    status: response_status,
+                    headers: response_headers.clone(),
+                    body: response_body.clone(),
+                },
+                serde_json::json!({ "endpoint": { "id": ep.id, "name": ep.name, "slug": ep.slug }, "rule": null }),
+            )
+            .await;
+            script_log = outcome.log_text();
+            response_status = outcome.response.status;
+            response_headers = outcome.response.headers;
+            response_body = outcome.response.body;
+        }
+    }
+
     let test_req = WebhookRequest {
         id: format!("req-{}", uuid::Uuid::new_v4().simple()),
         endpoint_id,
@@ -364,13 +400,14 @@ pub async fn send_test_webhook(
         content_type: "application/json".to_string(),
         ip_address: "127.0.0.1".to_string(),
         timestamp: chrono::Utc::now().to_rfc3339(),
-        response_status: default_status,
+        response_status,
         response_time_ms: 5,
         matched_rule_id: None,
         matched_rule_name: None,
         is_simulated_error: false,
         response_headers,
-        response_body: Some(ep.default_body.clone()),
+        response_body: Some(response_body),
+        script_log,
     };
 
     {
@@ -382,6 +419,22 @@ pub async fn send_test_webhook(
     let _ = app.emit("request_received", test_req.clone());
 
     Ok(test_req)
+}
+
+/// Chạy thử Response Script với request mẫu (dùng trong trình soạn script)
+#[tauri::command]
+pub async fn test_response_script(
+    script: String,
+    request: ScriptRequest,
+    response: ScriptResponse,
+) -> Result<ScriptOutcome, String> {
+    Ok(script::run_script_async(
+        script,
+        request,
+        response,
+        serde_json::json!({ "endpoint": null, "rule": null, "test": true }),
+    )
+    .await)
 }
 
 #[tauri::command]

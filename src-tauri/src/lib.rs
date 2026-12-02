@@ -2,6 +2,7 @@ mod commands;
 mod db;
 mod models;
 mod replay;
+mod script;
 mod server;
 mod tunnel;
 
@@ -91,6 +92,7 @@ pub fn run() {
             get_app_version,
             import_requests,
             export_file,
+            test_response_script,
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

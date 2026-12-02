@@ -98,6 +98,9 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection> {
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN is_simulated_error INTEGER NOT NULL DEFAULT 0;", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN response_headers TEXT;", []);
     let _ = conn.execute("ALTER TABLE requests ADD COLUMN response_body TEXT;", []);
+    let _ = conn.execute("ALTER TABLE endpoints ADD COLUMN response_script TEXT;", []);
+    let _ = conn.execute("ALTER TABLE endpoints ADD COLUMN script_enabled INTEGER NOT NULL DEFAULT 0;", []);
+    let _ = conn.execute("ALTER TABLE requests ADD COLUMN script_log TEXT;", []);
 
     // Seed default endpoint if empty
     let count: i64 = conn.query_row("SELECT count(*) FROM endpoints", [], |row| row.get(0))?;
@@ -125,6 +128,8 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection> {
             auto_forward_url: None,
             forward_response: Some(false),
             is_active: true,
+            response_script: None,
+            script_enabled: false,
             created_at: chrono::Utc::now().to_rfc3339(),
             request_count: Some(0),
         };
@@ -140,7 +145,8 @@ pub fn get_endpoints(conn: &Connection) -> Result<Vec<Endpoint>> {
                 e.default_content_type, e.delay_ms, e.error_rate_percent, e.error_status,
                 e.error_body, e.allowed_methods, e.redirect_url, e.redirect_status,
                 e.auto_forward_url, e.forward_response, e.is_active, e.created_at,
-                (SELECT COUNT(*) FROM requests r WHERE r.endpoint_id = e.id) as req_count
+                (SELECT COUNT(*) FROM requests r WHERE r.endpoint_id = e.id) as req_count,
+                e.response_script, e.script_enabled
          FROM endpoints e
          ORDER BY e.created_at ASC"
     )?;
@@ -175,6 +181,8 @@ pub fn get_endpoints(conn: &Connection) -> Result<Vec<Endpoint>> {
             auto_forward_url: row.get(14)?,
             forward_response: forward_resp_int.map(|i| i == 1),
             is_active: is_active_int == 1,
+            response_script: row.get(19)?,
+            script_enabled: row.get::<_, Option<i32>>(20)?.unwrap_or(0) == 1,
             created_at: row.get(17)?,
             request_count: Some(req_count as u64),
         })
@@ -195,8 +203,9 @@ pub fn insert_endpoint(conn: &Connection, ep: &Endpoint) -> Result<()> {
         "INSERT INTO endpoints (id, name, slug, allowed_methods, default_status, default_headers,
                                 default_body, default_content_type, delay_ms, error_rate_percent,
                                 error_status, error_body, redirect_url, redirect_status,
-                                auto_forward_url, forward_response, is_active, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                                auto_forward_url, forward_response, is_active, created_at,
+                                response_script, script_enabled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             ep.id,
             ep.name,
@@ -216,6 +225,8 @@ pub fn insert_endpoint(conn: &Connection, ep: &Endpoint) -> Result<()> {
             if ep.forward_response.unwrap_or(false) { 1 } else { 0 },
             if ep.is_active { 1 } else { 0 },
             ep.created_at,
+            ep.response_script,
+            if ep.script_enabled { 1 } else { 0 },
         ],
     )?;
     Ok(())
@@ -231,7 +242,8 @@ pub fn update_endpoint(conn: &Connection, ep: &Endpoint) -> Result<()> {
              default_body = ?6, default_content_type = ?7, delay_ms = ?8,
              error_rate_percent = ?9, error_status = ?10, error_body = ?11,
              redirect_url = ?12, redirect_status = ?13, auto_forward_url = ?14,
-             forward_response = ?15, is_active = ?16
+             forward_response = ?15, is_active = ?16,
+             response_script = ?18, script_enabled = ?19
          WHERE id = ?17",
         params![
             ep.name,
@@ -251,6 +263,8 @@ pub fn update_endpoint(conn: &Connection, ep: &Endpoint) -> Result<()> {
             if ep.forward_response.unwrap_or(false) { 1 } else { 0 },
             if ep.is_active { 1 } else { 0 },
             ep.id,
+            ep.response_script,
+            if ep.script_enabled { 1 } else { 0 },
         ],
     )?;
     Ok(())
@@ -289,8 +303,8 @@ fn insert_request_with(conn: &Connection, req: &WebhookRequest, verb: &str) -> R
             "{verb} INTO requests (id, endpoint_id, method, path, query_params, headers, body,
                                    content_type, ip_address, timestamp, response_status,
                                    response_time_ms, matched_rule_id, matched_rule_name, is_simulated_error,
-                                   response_headers, response_body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                                   response_headers, response_body, script_log)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
         ),
         params![
             req.id,
@@ -310,6 +324,7 @@ fn insert_request_with(conn: &Connection, req: &WebhookRequest, verb: &str) -> R
             if req.is_simulated_error { 1 } else { 0 },
             resp_headers_json,
             req.response_body,
+            req.script_log,
         ],
     )
 }
@@ -319,7 +334,7 @@ pub fn get_requests(conn: &Connection, endpoint_id: Option<&str>, limit: usize) 
         Some(_) => {
             "SELECT id, endpoint_id, method, path, query_params, headers, body,
                     content_type, ip_address, timestamp, response_status, response_time_ms,
-                    matched_rule_id, matched_rule_name, is_simulated_error, response_headers, response_body
+                    matched_rule_id, matched_rule_name, is_simulated_error, response_headers, response_body, script_log
              FROM requests
              WHERE endpoint_id = ?1
              ORDER BY timestamp DESC
@@ -328,7 +343,7 @@ pub fn get_requests(conn: &Connection, endpoint_id: Option<&str>, limit: usize) 
         None => {
             "SELECT id, endpoint_id, method, path, query_params, headers, body,
                     content_type, ip_address, timestamp, response_status, response_time_ms,
-                    matched_rule_id, matched_rule_name, is_simulated_error, response_headers, response_body
+                    matched_rule_id, matched_rule_name, is_simulated_error, response_headers, response_body, script_log
              FROM requests
              ORDER BY timestamp DESC
              LIMIT ?1"
@@ -383,6 +398,7 @@ fn map_request_row(row: &rusqlite::Row) -> Result<WebhookRequest> {
         is_simulated_error: is_simulated_error_int == 1,
         response_headers,
         response_body: row.get(16)?,
+        script_log: row.get(17)?,
     })
 }
 

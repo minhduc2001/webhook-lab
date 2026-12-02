@@ -1,6 +1,8 @@
 <script lang="ts">
-  import type { Endpoint } from '../types';
+  import type { Endpoint, ScriptRequest, ScriptResponse } from '../types';
+  import { api } from '../lib/api';
   import Icons from './Icons.svelte';
+  import ScriptEditorModal, { DEFAULT_SCRIPT } from './ScriptEditorModal.svelte';
 
   let {
     isOpen,
@@ -36,6 +38,50 @@
   let errorRatePercent = $state(0);
   let errorStatus = $state(429);
   let errorBody = $state('{\n  "error": "Quá tải request (Rate Limit), vui lòng thử lại sau.",\n  "retry_after": 30\n}');
+
+  // Response Script (JavaScript)
+  let enableScript = $state(false);
+  let responseScript = $state(DEFAULT_SCRIPT);
+  let isScriptEditorOpen = $state(false);
+  let sampleRequest = $state<ScriptRequest>({
+    method: 'POST', path: '/wh/test', query: {}, headers: {}, body: '', ip: '127.0.0.1',
+  });
+
+  const scriptBaseResponse = $derived<ScriptResponse>({
+    status: Number(defaultStatus),
+    headers: buildHeadersMap(),
+    body: defaultBody,
+  });
+
+  async function openScriptEditor() {
+    const fallback: ScriptRequest = {
+      method: allowedMethods.find((m) => m !== 'ANY') ?? 'POST',
+      path: `/wh/${slug || 'test'}`,
+      query: {},
+      headers: { 'content-type': 'application/json', 'user-agent': 'WebhookLab-Tester/1.0' },
+      body: '{\n  "id": "evt_123",\n  "type": "payment.success",\n  "orderId": 1001,\n  "amount": 250000\n}',
+      ip: '127.0.0.1',
+    };
+    sampleRequest = fallback;
+    if (endpoint) {
+      try {
+        const last = (await api.getRequests(endpoint.id))[0];
+        if (last) {
+          sampleRequest = {
+            method: last.method,
+            path: last.path,
+            query: last.query_params ?? {},
+            headers: last.headers ?? {},
+            body: last.body ?? '',
+            ip: last.ip_address,
+          };
+        }
+      } catch {
+        // dùng request mẫu mặc định
+      }
+    }
+    isScriptEditorOpen = true;
+  }
 
   const availableMethods = ['ANY', 'POST', 'GET', 'PUT', 'PATCH', 'DELETE'];
 
@@ -116,6 +162,9 @@
         enableForward = !!(endpoint.auto_forward_url && endpoint.auto_forward_url.trim());
         autoForwardUrl = endpoint.auto_forward_url || '';
 
+        enableScript = !!endpoint.script_enabled;
+        responseScript = endpoint.response_script?.trim() ? endpoint.response_script : DEFAULT_SCRIPT;
+
         // Load custom headers
         const hdrs: { key: string; value: string }[] = [];
         for (const [k, v] of Object.entries(endpoint.default_headers || {})) {
@@ -138,6 +187,8 @@
         redirectStatus = 302;
         enableForward = false;
         autoForwardUrl = '';
+        enableScript = false;
+        responseScript = DEFAULT_SCRIPT;
         enableChaos = false;
         delayMs = 0;
         errorRatePercent = 0;
@@ -179,9 +230,7 @@
     customHeaders = customHeaders.filter((_, i) => i !== index);
   }
 
-  function handleSubmit() {
-    if (!name.trim() || !slug.trim()) return;
-
+  function buildHeadersMap(): Record<string, string> {
     const headersMap: Record<string, string> = {
       'Content-Type': defaultContentType,
       'X-Powered-By': 'WebhookLab',
@@ -191,6 +240,13 @@
         headersMap[h.key.trim()] = h.value.trim();
       }
     }
+    return headersMap;
+  }
+
+  function handleSubmit() {
+    if (!name.trim() || !slug.trim()) return;
+
+    const headersMap = buildHeadersMap();
 
     onSave({
       id: endpoint ? endpoint.id : undefined,
@@ -209,6 +265,8 @@
       error_rate_percent: enableChaos ? Number(errorRatePercent) : 0,
       error_status: Number(errorStatus),
       error_body: enableChaos ? errorBody : null,
+      script_enabled: enableScript,
+      response_script: responseScript.trim() ? responseScript : null,
       is_active: endpoint ? endpoint.is_active : true,
     });
   }
@@ -452,7 +510,45 @@
           </div>
         </div>
 
-        <!-- 5. Mô phỏng Lỗi Ngẫu Nhiên & Chaos -->
+        <!-- 5. Response Script (JavaScript) -->
+        <div class="script-section" class:active-script={enableScript}>
+          <div class="chaos-header-row">
+            <div class="chaos-title-col">
+              <div class="script-badge">
+                <Icons name="code" size={13} color="#a78bfa" />
+                <span>Response Script (JavaScript)</span>
+              </div>
+              <span class="section-desc-label">
+                Đọc request (headers, body, query…) và tự tạo phản hồi — mã hoá, ký HMAC, rẽ nhánh theo dữ liệu.
+              </span>
+            </div>
+
+            <label class="switch-toggle script-switch" title="Bật/Tắt Response Script">
+              <input type="checkbox" bind:checked={enableScript} />
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          {#if enableScript}
+            <div class="script-preview-wrap">
+              <textarea
+                class="form-textarea script-inline"
+                rows="12"
+                spellcheck="false"
+                bind:value={responseScript}
+              ></textarea>
+              <button type="button" class="btn-expand-script" onclick={openScriptEditor} title="Mở trình soạn toàn màn hình">
+                <Icons name="external-link" size={12} />
+                <span>Mở trình soạn rộng · Chạy thử</span>
+              </button>
+            </div>
+            <span class="section-desc-label">
+              Script chạy sau khi chọn phản hồi mặc định / theo quy tắc; bỏ qua khi Chaos đang giả lập lỗi.
+            </span>
+          {/if}
+        </div>
+
+        <!-- 6. Mô phỏng Lỗi Ngẫu Nhiên & Chaos -->
         <div class="chaos-section" class:active-chaos={enableChaos && (errorRatePercent > 0 || delayMs > 0)}>
           <div class="chaos-header-row">
             <div class="chaos-title-col">
@@ -541,6 +637,19 @@
         </div>
       </div>
 
+      <ScriptEditorModal
+        isOpen={isScriptEditorOpen}
+        code={responseScript}
+        {sampleRequest}
+        baseResponse={scriptBaseResponse}
+        onApply={(c) => {
+          responseScript = c;
+          enableScript = true;
+          isScriptEditorOpen = false;
+        }}
+        onClose={() => (isScriptEditorOpen = false)}
+      />
+
       <div class="modal-footer">
         <button class="btn-secondary" onclick={onClose}>Hủy</button>
         <button class="btn-primary" onclick={handleSubmit}>
@@ -553,7 +662,75 @@
 
 <style>
   .ep-config-card {
-    max-width: 720px;
+    max-width: 880px;
+  }
+
+  /* Response Script */
+  .script-section {
+    background: rgba(167, 139, 250, 0.03);
+    border: 1px solid rgba(167, 139, 250, 0.15);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: all 0.2s;
+  }
+
+  .script-section.active-script {
+    background: rgba(167, 139, 250, 0.06);
+    border-color: rgba(167, 139, 250, 0.35);
+  }
+
+  .script-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #c4b5fd;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .script-switch input:checked + .slider-round {
+    background-color: #8b5cf6;
+  }
+
+  .script-preview-wrap {
+    position: relative;
+  }
+
+  .script-inline {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 220px;
+    font-size: 12px;
+    line-height: 1.55;
+    padding: 10px 12px;
+    white-space: pre;
+    tab-size: 2;
+  }
+
+  .btn-expand-script {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    background: rgba(139, 92, 246, 0.2);
+    border: 1px solid rgba(139, 92, 246, 0.45);
+    color: #ddd6fe;
+  }
+
+  .btn-expand-script:hover {
+    background: rgba(139, 92, 246, 0.35);
   }
 
   .modal-title-col {
