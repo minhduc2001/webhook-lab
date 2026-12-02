@@ -119,8 +119,11 @@
 {#if isOpen && endpoint}
   <div
     class="modal-overlay"
-    onclick={onClose}
-    onkeydown={(e) => e.key === 'Escape' && onClose()}
+    onkeydown={(e) => {
+      if (e.key !== 'Escape') return;
+      if (isEditing && !confirm('Đang sửa quy tắc chưa lưu. Đóng và bỏ thay đổi?')) return;
+      onClose();
+    }}
     role="dialog"
     aria-modal="true"
     tabindex="-1"

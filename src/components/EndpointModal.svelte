@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Endpoint, ScriptRequest, ScriptResponse } from '../types';
   import { api } from '../lib/api';
   import Icons from './Icons.svelte';
@@ -82,6 +83,57 @@
     }
     isScriptEditorOpen = true;
   }
+
+  // Danh sách biến/đối tượng dùng được trong Response Script (hiển thị cho người dùng)
+  const scriptVars = [
+    {
+      name: 'request',
+      desc: 'Request webhook vừa nhận (chỉ đọc)',
+      fields: `method, path, ip
+query    { key: value }
+headers  { key-viết-thường: value }
+body     chuỗi gốc
+json     body đã parse (hoặc null)
+header('X-Token')`,
+    },
+    {
+      name: 'response',
+      desc: 'Phản hồi sẽ trả về — đã điền sẵn từ cấu hình phía trên, sửa trực tiếp',
+      fields: `status   200
+headers  { 'Content-Type': ... }
+body     string hoặc object
+// hoặc: return { status, headers, body }`,
+    },
+    {
+      name: 'crypto',
+      desc: 'Băm, ký HMAC, mã hoá AES, sinh ngẫu nhiên',
+      fields: `sha256 / sha1 / sha512 / md5(data, out)
+hmacSha256(key, data, out)
+aesEncrypt(text, key, { mode, iv })
+aesDecrypt(cipher, key, { mode, iv })
+randomBytes(n, 'hex'), uuid()`,
+    },
+    {
+      name: 'encoding',
+      desc: 'Chuyển đổi base64 / hex',
+      fields: `base64Encode / base64Decode
+base64UrlEncode / base64UrlDecode
+hexEncode / hexDecode
+convert(s, 'hex', 'base64')
+btoa / atob`,
+    },
+    {
+      name: 'context',
+      desc: 'Thông tin endpoint và quy tắc đã khớp',
+      fields: `endpoint  { id, name, slug }
+rule      tên quy tắc khớp, hoặc null`,
+    },
+    {
+      name: 'console',
+      desc: 'Ghi log — xem ở tab Phản Hồi của request',
+      fields: `log / info / warn / error`,
+    },
+  ];
 
   const availableMethods = ['ANY', 'POST', 'GET', 'PUT', 'PATCH', 'DELETE'];
 
@@ -195,8 +247,29 @@
         errorStatus = 429;
         errorBody = '{\n  "error": "Quá tải request (Rate Limit), vui lòng thử lại sau.",\n  "retry_after": 30\n}';
       }
+      showScriptVars = false;
+      initialSnapshot = untrack(formSnapshot);
     }
   });
+
+  // Theo dõi thay đổi chưa lưu để không mất dữ liệu khi lỡ tay đóng modal
+  let initialSnapshot = $state('');
+  let showScriptVars = $state(false);
+
+  function formSnapshot(): string {
+    return JSON.stringify([
+      name, slug, allowedMethods, defaultStatus, defaultContentType, defaultBody, customHeaders,
+      enableRedirect, redirectUrl, redirectStatus, enableForward, autoForwardUrl,
+      enableScript, responseScript, enableChaos, delayMs, errorRatePercent, errorStatus, errorBody,
+    ]);
+  }
+
+  function requestClose() {
+    if (formSnapshot() !== initialSnapshot && !confirm('Bạn có thay đổi chưa lưu. Đóng và bỏ các thay đổi này?')) {
+      return;
+    }
+    onClose();
+  }
 
   function toggleMethod(m: string) {
     if (m === 'ANY') {
@@ -275,8 +348,7 @@
 {#if isOpen}
   <div
     class="modal-overlay"
-    onclick={onClose}
-    onkeydown={(e) => e.key === 'Escape' && onClose()}
+    onkeydown={(e) => e.key === 'Escape' && requestClose()}
     role="dialog"
     aria-modal="true"
     tabindex="-1"
@@ -294,7 +366,7 @@
             Địa chỉ URL cục bộ: <code class="mono-tag">http://localhost:4567/wh/{slug || '<slug>'}</code>
           </span>
         </div>
-        <button class="btn-close" onclick={onClose}>
+        <button class="btn-close" onclick={requestClose} title="Đóng">
           <Icons name="x" size={16} />
         </button>
       </div>
@@ -530,6 +602,28 @@
           </div>
 
           {#if enableScript}
+            <div class="script-vars">
+              <div class="script-vars-row">
+                <span class="script-vars-label">Biến có sẵn:</span>
+                {#each scriptVars as v}
+                  <code class="var-chip" title={v.desc}>{v.name}</code>
+                {/each}
+                <button type="button" class="btn-vars-toggle" onclick={() => (showScriptVars = !showScriptVars)}>
+                  {showScriptVars ? 'Ẩn chi tiết' : 'Xem chi tiết'}
+                </button>
+              </div>
+              {#if showScriptVars}
+                <div class="script-vars-grid">
+                  {#each scriptVars as v}
+                    <div class="var-item">
+                      <code class="var-name">{v.name}</code>
+                      <span class="var-desc">{v.desc}</span>
+                      <pre class="var-sig">{v.fields}</pre>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
             <div class="script-preview-wrap">
               <textarea
                 class="form-textarea script-inline"
@@ -651,7 +745,7 @@
       />
 
       <div class="modal-footer">
-        <button class="btn-secondary" onclick={onClose}>Hủy</button>
+        <button class="btn-secondary" onclick={requestClose}>Hủy</button>
         <button class="btn-primary" onclick={handleSubmit}>
           {endpoint ? 'Lưu' : 'Tạo Endpoint'}
         </button>
@@ -695,6 +789,88 @@
 
   .script-switch input:checked + .slider-round {
     background-color: #8b5cf6;
+  }
+
+  .script-vars {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .script-vars-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .script-vars-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .var-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(139, 92, 246, 0.15);
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    color: #ddd6fe;
+    cursor: help;
+  }
+
+  .btn-vars-toggle {
+    margin-left: auto;
+    background: transparent;
+    border: none;
+    color: #a78bfa;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+
+  .btn-vars-toggle:hover {
+    text-decoration: underline;
+  }
+
+  .script-vars-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 8px;
+  }
+
+  .var-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .var-name {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: #c4b5fd;
+  }
+
+  .var-desc {
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+
+  .var-sig {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: var(--text-main);
+    white-space: pre-wrap;
   }
 
   .script-preview-wrap {

@@ -1,6 +1,11 @@
 <script lang="ts" module>
-  export const DEFAULT_SCRIPT = `// request : { method, path, query, headers, body, json, ip, header(name) }
-// response: { status, headers, body }  ← đã điền sẵn phản hồi mặc định / theo quy tắc
+  export const DEFAULT_SCRIPT = `// Biến có sẵn:
+//   request  : { method, path, query, headers, body, json, ip, header(name) }
+//   response : { status, headers, body }  ← đã điền sẵn phản hồi mặc định / theo quy tắc
+//   context  : { endpoint: { id, name, slug }, rule }
+//   crypto   : sha256, hmacSha256, aesEncrypt, aesDecrypt, randomBytes, uuid...
+//   encoding : base64Encode/Decode, hexEncode/Decode, convert
+//   console  : log, warn, error  (xem ở tab Phản Hồi của request)
 // Sửa trực tiếp \`response\`, hoặc return { status, headers, body }.
 // body là object sẽ tự JSON.stringify.
 
@@ -48,6 +53,15 @@ response.body = {
 
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
   let gutterEl = $state<HTMLDivElement | null>(null);
+
+  const editorVars = [
+    { name: 'request', desc: 'Request vừa nhận: method, path, query, headers, body, json, ip, header(name)' },
+    { name: 'response', desc: 'Phản hồi sẽ trả về: status, headers, body (sửa trực tiếp hoặc return)' },
+    { name: 'context', desc: 'endpoint { id, name, slug }, rule (tên quy tắc khớp)' },
+    { name: 'crypto', desc: 'sha256/sha1/sha512/md5, hmacSha256, aesEncrypt/aesDecrypt, randomBytes, uuid' },
+    { name: 'encoding', desc: 'base64Encode/Decode, base64UrlEncode/Decode, hexEncode/Decode, convert' },
+    { name: 'console', desc: 'log/info/warn/error — log lưu cùng request' },
+  ];
 
   const lineCount = $derived(draft.split('\n').length);
   const dirty = $derived(draft !== code);
@@ -320,6 +334,14 @@ switch (type) {
 
       <div class="se-body">
         <!-- Editor -->
+        <div class="se-editor-col">
+        <div class="se-vars">
+          <span class="se-vars-label">Biến có sẵn:</span>
+          {#each editorVars as v}
+            <button type="button" class="se-var" title={v.desc} onclick={() => (sideTab = 'docs')}>{v.name}</button>
+          {/each}
+          <button type="button" class="se-vars-more" onclick={() => (sideTab = 'docs')}>Xem tài liệu →</button>
+        </div>
         <div class="se-editor">
           <div class="se-gutter" bind:this={gutterEl} aria-hidden="true">
             {#each { length: lineCount } as _, i}
@@ -336,6 +358,7 @@ switch (type) {
             onkeydown={handleEditorKey}
             placeholder="// Viết JavaScript ở đây…"
           ></textarea>
+        </div>
         </div>
 
         <!-- Side panel -->
@@ -590,11 +613,60 @@ btoa / atob, JSON, Date, Math…`}</pre>
   }
 
   /* Editor */
+  .se-editor-col {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .se-vars {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(139, 92, 246, 0.05);
+  }
+
+  .se-vars-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .se-var {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(139, 92, 246, 0.15);
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    color: #ddd6fe;
+    cursor: pointer;
+  }
+
+  .se-var:hover {
+    background: rgba(139, 92, 246, 0.3);
+  }
+
+  .se-vars-more {
+    margin-left: auto;
+    background: transparent;
+    border: none;
+    color: #a78bfa;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
   .se-editor {
+    flex: 1;
     display: flex;
     min-height: 0;
     background: var(--bg-input);
-    border-right: 1px solid var(--border-subtle);
   }
 
   .se-gutter,
