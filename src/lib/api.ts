@@ -61,10 +61,10 @@ export const api = {
       try {
         return await tauriInvoke('get_app_version');
       } catch {
-        return '0.4.0';
+        return '0.4.1';
       }
     }
-    return '0.4.0';
+    return '0.4.1';
   },
 
   async checkForAppUpdates(): Promise<{
@@ -75,7 +75,7 @@ export const api = {
     error?: string;
   }> {
     if (!isTauri) {
-      return { available: false, currentVersion: '0.4.0 (Web)' };
+      return { available: false, currentVersion: '0.4.1 (Web)' };
     }
     try {
       const { check } = await import('@tauri-apps/plugin-updater');
@@ -92,13 +92,13 @@ export const api = {
       activePendingUpdate = null;
       return {
         available: false,
-        currentVersion: '0.4.0',
+        currentVersion: '0.4.1',
       };
     } catch (err: any) {
       console.warn('Lỗi kiểm tra cập nhật:', err);
       return {
         available: false,
-        currentVersion: '0.4.0',
+        currentVersion: '0.4.1',
         error: err?.message || 'Không thể kiểm tra cập nhật lúc này',
       };
     }

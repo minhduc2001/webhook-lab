@@ -8,7 +8,7 @@
     tunnelStatus,
     serverStatus,
     forwarders = [],
-    appVersion = '0.4.0',
+    appVersion = '0.4.1',
     onToggleTunnel,
     onOpenForwarderModal,
     onOpenAboutModal,

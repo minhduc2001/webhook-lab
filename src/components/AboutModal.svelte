@@ -5,7 +5,7 @@
 
   let {
     isOpen,
-    appVersion = '0.4.0',
+    appVersion = '0.4.1',
     onClose,
   } = $props<{
     isOpen: boolean;
